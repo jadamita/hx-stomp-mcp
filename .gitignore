@@ -1,0 +1,14 @@
+.venv*/
+__pycache__/
+backups/
+research/
+tools/
+/*.json
+/README.txt
+/verify_hardware.py
+/verify_remaining_hardware.py
+dist/
+**/target/
+.env
+.env.*
+*.log

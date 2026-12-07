@@ -1,0 +1,46 @@
+Build the persistent Windows helper
+===================================
+Source base: TonePush v0.13.0, commit 3dcece2dee06579bfd4cc980f7712aa6170dc136.
+MIT license and upstream copyright are retained in LICENSE.
+
+Native Windows build
+--------------------
+Install a Rust toolchain (Rust 1.87 or newer; Cargo.lock may require a newer
+compiler for resolved dependencies) and Visual Studio C++ Build Tools for the
+MSVC target, or a compatible GNU toolchain. From PowerShell at the repo root:
+
+  .\persistent-backend\build.ps1
+
+The script uses cargo from PATH and paths relative to itself. It builds with
+--locked and copies tonepush.exe to tools/persistent/hx-session.exe with LICENSE.
+The unmodified upstream CLI for offline operations is downloaded by setup.ps1.
+If building your own helper, run setup.ps1 first, then build.ps1: setup verifies
+the distributed helper's hash and intentionally rejects a different build.
+
+Cross-build from Linux/WSL
+--------------------------
+Install Rust, the x86_64-pc-windows-gnu target, and a MinGW x64 cross linker.
+From the repository root inside WSL:
+
+  rustup target add x86_64-pc-windows-gnu
+  export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+  cargo build --locked --release --target x86_64-pc-windows-gnu --manifest-path persistent-backend/Cargo.toml -p tonepush-cli
+  mkdir -p tools/persistent
+  cp persistent-backend/target/x86_64-pc-windows-gnu/release/tonepush.exe tools/persistent/hx-session.exe
+  cp persistent-backend/LICENSE tools/persistent/LICENSE
+
+The released helper was built with rustc 1.99.0 and GCC 13-posix on Ubuntu.
+PE timestamps and toolchain differences mean rebuilt hashes may differ.
+Tested release helper SHA256:
+5a53cecc8ef3546ed6bb430ba8afdf11d9f238618fbb83ee04d9fed2a89e1dcb
+
+Changes from upstream
+---------------------
+Cargo.toml: narrowed workspace, omitting GUI/Ruby members and patches.
+Cargo.lock: resolved dependency lockfile for this workspace.
+crates/tonepush-cli/src/main.rs: original main renamed cli_main; --daemon entry.
+crates/tonepush-cli/src/persistent.rs: new JSON-lines wrapper, idle service,
+shutdown, and stored-slot backup/write commands.
+Other copied crate source remains unchanged. This distribution includes the
+runtime source subset; upstream crate fixture-based tests are not bundled.
+The repository's Python unit tests are independent of connected hardware.
