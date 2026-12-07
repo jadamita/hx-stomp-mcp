@@ -78,7 +78,7 @@ class SessionTransportTests(unittest.TestCase):
         client=st._Client()
         failure={'id':None,'ok':False,'session_usable':False,'error':'opening the device: could not claim interface 0 (failed to open device (error 5)).'}
         ready={'id':None,'ok':True,'session_usable':True,'error':None}
-        with patch.object(client,'acquire'),patch.object(client,'_stop_process'),patch.object(client,'_receive',side_effect=[('',failure),('',ready)]),patch.object(st.threading,'Thread'),patch.object(st.subprocess,'Popen') as process:
+        with patch.object(st,'EXE', MagicMock()),patch.object(client,'acquire'),patch.object(client,'_stop_process'),patch.object(client,'_receive',side_effect=[('',failure),('',ready)]),patch.object(st.threading,'Thread'),patch.object(st.subprocess,'Popen') as process:
             client.start()
         self.assertEqual(process.call_count,2)
         self.assertEqual(len(client.startup_attempts),2)
@@ -86,7 +86,7 @@ class SessionTransportTests(unittest.TestCase):
     def test_other_startup_failures_are_not_retried(self):
         client=st._Client()
         failure={'id':None,'ok':False,'session_usable':False,'error':'no device'}
-        with patch.object(client,'acquire'),patch.object(client,'close'),patch.object(client,'_stop_process'),patch.object(client,'_receive',return_value=('',failure)),patch.object(st.threading,'Thread'),patch.object(st.subprocess,'Popen') as process:
+        with patch.object(st,'EXE', MagicMock()),patch.object(client,'acquire'),patch.object(client,'close'),patch.object(client,'_stop_process'),patch.object(client,'_receive',return_value=('',failure)),patch.object(st.threading,'Thread'),patch.object(st.subprocess,'Popen') as process:
             with self.assertRaises(st.TransportError): client.start()
         self.assertEqual(process.call_count,1)
 
