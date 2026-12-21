@@ -1,17 +1,20 @@
-# HX Stomp XL MCP
+# HX Stomp and HX Stomp XL MCP
 
-Control a Line 6 HX Stomp XL from Codex or another local MCP client. This Windows MVP provides live preset reads, parameter editing, block operations, snapshots, import/restore, and explicit saving through a persistent USB editor connection.
+Control a Line 6 HX Stomp or HX Stomp XL from Codex or another local MCP client. This Windows MVP provides live preset reads, parameter editing, block operations, snapshots, import/restore, and explicit saving through a persistent USB editor connection.
 
 ## Requirements
 
 - Windows x64 and Python 3.12 (`py -3.12`).
-- HX Stomp XL connected by USB. Tested with firmware **3.80**.
+- HX Stomp or HX Stomp XL connected by USB. Tested with firmware **3.80**.
 - HX Edit installed for its model catalog and the Line 6 USB drivers. Close HX Edit while using this server.
 - Codex installed if using the optional registration command.
 
-This MVP targets the **XL**, not other Helix-family devices. It requires exactly one supported HX device connected. No HX Edit binaries, model resources, or user presets are distributed in this repository.
+Connect exactly one supported device. USB detection checks model name, PID and preset count. The HX Stomp (0x4246) supports 126 presets and snapshots 1–3. The XL (0x4253) supports 128 presets and snapshots 1–4. MIDI selection uses the port name independently of USB. Generic MIDI ports retain the XL limits. Backups made before this change are treated as XL backups. No HX Edit binaries, model resources, or user presets are distributed in this repository.
 
 ## Quick start
+
+**Standard HX Stomp:** The v0.1.0 helper downloaded by setup.ps1 only accepts the XL. After setup, run `.\persistent-backend\build.ps1` with a Rust toolchain before starting the server. See [build instructions](persistent-backend/BUILD.txt). The existing Codex registration name is retained for compatibility.
+
 
 ```powershell
 git clone https://github.com/jadamita/hx-stomp-mcp.git

@@ -13,6 +13,15 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(server.select_snapshot('fake', 3)['bytes'], [[176, 69, 2]])
             self.assertFalse(server.send_assigned_cc('fake', 20, 127)['sent'])
 
+    def test_model_specific_midi_limits(self):
+        for port, count, snapshots in [('Line 6 HX Stomp 1', 126, 3), ('HX Stomp XL', 128, 4)]:
+            self.assertEqual(server.select_preset(port, count - 1)['bytes'], [[192, count - 1]])
+            self.assertEqual(server.select_snapshot(port, snapshots)['bytes'], [[176, 69, snapshots - 1]])
+            with self.assertRaises(ValueError):
+                server.select_preset(port, count)
+            with self.assertRaises(ValueError):
+                server.select_snapshot(port, snapshots + 1)
+
     def test_bad_midi_ranges(self):
         for fn, args in [(server.select_preset, ('fake',128)),
                          (server.select_snapshot, ('fake',0)),

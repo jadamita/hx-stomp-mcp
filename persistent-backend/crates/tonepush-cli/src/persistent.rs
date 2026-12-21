@@ -14,8 +14,8 @@ fn reply(id: Value, ok: bool, usable: bool, error: Option<String>) -> Result<()>
 
 fn open() -> Result<hx_usb::Session> {
     let devices = hx_usb::list().context("enumerating USB devices")?;
-    if devices.len() != 1 || devices[0].profile.product_id != 0x4253 {
-        bail!("Exactly one HX Stomp XL must be connected");
+    if devices.len() != 1 || !matches!(devices[0].profile.product_id, 0x4246 | 0x4253) {
+        bail!("Exactly one HX Stomp or HX Stomp XL must be connected");
     }
     devices[0].open().context("opening the device")
 }

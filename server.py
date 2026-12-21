@@ -1,6 +1,7 @@
 """HX Stomp MCP: offline preset/model tools and documented MIDI control."""
 import json
 import math
+import re
 import os
 from pathlib import Path
 from typing import Literal
@@ -37,6 +38,7 @@ def capabilities() -> dict:
     """Report implemented features and hardware limitations."""
     return {'offline': ['search_models', 'model_parameters', 'inspect_preset', 'edit_preset_parameter'],
             'midi': ['list_midi_ports', 'select_preset', 'select_snapshot', 'send_assigned_cc'],
+            'device_profiles': [profile._asdict() for profile in live.PROFILES],
             'live_preset_read': True, 'live_usb_parameter_edit': True,
             'live_tools': ['read_live_preset', 'edit_live_preset', 'save_live_preset',
                            'restore_live_backup', 'import_live_preset', 'list_device_presets', 'close_usb_session'],
@@ -188,19 +190,29 @@ def dispatch(port, channel, messages, dry_run):
     return result
 
 
+def _midi_profile(port: str):
+    # A MIDI port may be unrelated to the USB editor. Preserve XL support
+    # on generic MIDI interfaces and recognize named Line 6 ports directly.
+    if re.search(r'\bHX Stomp(?!\s*XL)\b', port, re.IGNORECASE):
+        return live.STOMP
+    return live.XL
+
+
 @mcp.tool()
 def select_preset(port: str, preset_number: int, channel: int = 1, dry_run: bool = True) -> dict:
-    """Send MIDI PC 0..127 for this HX Stomp XL's 128 presets. This may discard unsaved pedal edits. Number is zero-based; channel is one-based."""
-    if not 0 <= preset_number <= 127:
-        raise ValueError('HX Stomp XL preset number must be 0..127')
+    """Send a zero-based MIDI PC. Stomp 0..125, XL 0..127. May discard unsaved edits."""
+    profile = _midi_profile(port)
+    if not 0 <= preset_number < profile.presets:
+        raise ValueError(f'{profile.name} preset number must be 0..{profile.presets - 1}')
     return dispatch(port, channel, [[0xC0, preset_number]], dry_run)
 
 
 @mcp.tool()
 def select_snapshot(port: str, snapshot: int, channel: int = 1, dry_run: bool = True) -> dict:
-    """Select one-based HX Stomp XL snapshot 1..4 using CC69."""
-    if not 1 <= snapshot <= 4:
-        raise ValueError('HX Stomp XL snapshot must be 1..4')
+    """Select a snapshot using CC69. Stomp 1..3, XL 1..4."""
+    profile = _midi_profile(port)
+    if not 1 <= snapshot <= profile.snapshots:
+        raise ValueError(f'{profile.name} snapshot must be 1..{profile.snapshots}')
     return dispatch(port, channel, [[0xB0, 69, snapshot - 1]], dry_run)
 
 
