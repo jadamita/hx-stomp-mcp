@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import threading
-from typing import Literal
+from typing import Literal, NamedTuple
 import uuid
 
 ROOT = Path(__file__).resolve().parent
@@ -25,6 +25,18 @@ RESOURCES = Path(os.environ.get('HX_EDIT_RESOURCES', os.environ.get('HX_EDIT_RES
 TIMEOUT = 60
 _LOCK = threading.RLock()
 Operation = Literal['param', 'enable', 'model', 'clear', 'move', 'copy_block', 'tempo', 'snapshot', 'snapshot_name']
+
+
+class Profile(NamedTuple):
+    name: str
+    pid: str
+    presets: int
+    snapshots: int
+
+
+STOMP = Profile('HX Stomp', '0x4246', 126, 3)
+XL = Profile('HX Stomp XL', '0x4253', 128, 4)
+PROFILES = (STOMP, XL)
 
 
 class LiveError(RuntimeError):
@@ -117,8 +129,7 @@ def _serialized():
                 import fcntl
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             try:
-                _assert_device()
-                yield
+                yield _assert_device()
             finally:
                 lock.seek(0)
                 if os.name == 'nt':
@@ -199,11 +210,15 @@ def _assert_device():
     evidence = _run(['list'])
     devices = re.findall(r'^(.+?) \(pid (0x[0-9a-fA-F]+)\) serial (.+?) - (\d+) presets\s*$',
                          evidence['stdout'], re.MULTILINE)
-    if len(devices) != 1 or devices[0][0] != 'HX Stomp XL' or devices[0][1].lower() != '0x4253':
-        raise LiveError('Exactly one supported HX device must be connected, and it must be the HX Stomp XL (PID 0x4253).', evidence)
+    if len(devices) == 1:
+        name, pid, _, count = devices[0]
+        for profile in PROFILES:
+            if (name, pid.lower(), int(count)) == profile[:3]:
+                return profile
+    raise LiveError('Connect exactly one HX Stomp or HX Stomp XL with a matching PID and preset count.', evidence)
 
 
-def _capture():
+def _capture(profile):
     directory = BACKUPS / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '-' + uuid.uuid4().hex)
     directory.mkdir()
     before, after, exported = directory/'preset.hxpreset', directory/'after.hxpreset', directory/'export.json'
@@ -228,7 +243,9 @@ def _capture():
         document = json.loads(exported.read_text(encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
         if not isinstance(document, dict) or not isinstance(document.get('blocks'), list):
             raise ValueError('Export does not contain a blocks array')
-        manifest = {'schema':'hx-stomp-mcp-live-backup-v1', 'revision':revision, 'raw_sha256':raw_sha256,
+        if not identity_text.startswith(f'{profile.name} ({profile.presets} presets)'):
+            raise LiveError('Unknown device identity during capture', evidence)
+        manifest = {'device_pid':profile.pid, 'schema':'hx-stomp-mcp-live-backup-v1', 'revision':revision, 'raw_sha256':raw_sha256,
                     'backup_path':str(before.resolve()), 'created_utc':datetime.now(timezone.utc).isoformat()}
         _json(directory/'manifest.json', manifest)
         return {'revision':revision, 'raw_sha256':raw_sha256, 'preset_identity':preset_identity,
@@ -247,20 +264,20 @@ def _capture():
 
 def read_live() -> dict:
     """Capture coherent live state and retain raw bytes; does not change presets."""
-    with _serialized():
-        return _capture()
+    with _serialized() as profile:
+        return _capture(profile)
 
 
-def _guard(expected_revision):
-    current = _capture()
+def _guard(expected_revision, profile):
+    current = _capture(profile)
     if current['revision'] != expected_revision:
         raise StaleRevision('Live preset changed since it was read; no mutation was sent.',
                             {'expected_revision':expected_revision, 'current':current})
     return current
 
 
-def _apply(args, expected_revision):
-    before = _guard(expected_revision)
+def _apply(args, expected_revision, profile):
+    before = _guard(expected_revision, profile)
     directory = Path(before['backup_path']).parent
     try:
         result = _run(args, mutation=True)
@@ -271,7 +288,7 @@ def _apply(args, expected_revision):
         _json(directory/'mutation-failure.json', {'message':str(exc), 'evidence':exc.evidence})
         raise
     try:
-        after = _capture()
+        after = _capture(profile)
     except LiveError as exc:
         raise LiveError('Command succeeded but read-back failed; device state is uncertain. No retry or rollback was attempted.',
                         {'command':result,'readback_failure':exc.evidence,'pre_write_backup':before['backup_path']}) from exc
@@ -304,19 +321,21 @@ def edit_live(operation: Operation, expected_revision: str, **kwargs) -> dict:
         args = [operation.replace('_','-'),block('source'),block('destination')]
     elif operation == 'tempo':
         args = ['tempo',_number(kwargs['bpm'],'bpm',40,240)]
-    elif operation == 'snapshot':
-        args = ['snapshot',_integer(kwargs['number'],'snapshot',1,4)]
     else:
-        args = ['snapshot-name',_integer(kwargs['number'],'snapshot',1,4),_text(kwargs['name'],'name',16)]
-    with _serialized():
-        return _apply(args, expected_revision)
+        number = _integer(kwargs['number'], 'snapshot', 1, max(p.snapshots for p in PROFILES))
+        args = ['snapshot', number] if operation == 'snapshot' else [
+            'snapshot-name', number, _text(kwargs['name'], 'name', 16)]
+    with _serialized() as profile:
+        if operation in ('snapshot', 'snapshot_name'):
+            _integer(kwargs['number'], 'snapshot', 1, profile.snapshots)
+        return _apply(args, expected_revision, profile)
 
 
 def save_live(expected_revision: str) -> dict:
     """Explicitly persist the current buffer to its currently loaded preset slot."""
     expected_revision = _revision(expected_revision)
-    with _serialized():
-        return _apply(['save'], expected_revision)
+    with _serialized() as profile:
+        return _apply(['save'], expected_revision, profile)
 
 
 def restore_live(backup_path: str, expected_revision: str) -> dict:
@@ -330,8 +349,11 @@ def restore_live(backup_path: str, expected_revision: str) -> dict:
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     if manifest.get('schema') != 'hx-stomp-mcp-live-backup-v1' or manifest.get('backup_path') != str(path) or manifest.get('raw_sha256') != _hash(path):
         raise ValueError('Backup provenance or digest does not match its manifest')
-    with _serialized():
-        return _apply(['restore',str(path)], expected_revision)
+    with _serialized() as profile:
+        # Before device profiles, only XL units could produce these manifests.
+        if manifest.get('device_pid', XL.pid) != profile.pid:
+            raise ValueError('Backup and connected device models differ')
+        return _apply(['restore',str(path)], expected_revision, profile)
 
 
 def import_live(path: str, expected_revision: str, dry_run: bool = True) -> dict:
@@ -345,10 +367,10 @@ def import_live(path: str, expected_revision: str, dry_run: bool = True) -> dict
     document = json.loads(source.read_text(encoding='utf-8-sig'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
     if not isinstance(document, dict) or not isinstance(document.get('data',{}).get('tone'),dict):
         raise ValueError('Missing .hlx data.tone object')
-    with _serialized():
+    with _serialized() as profile:
         if not dry_run:
-            return _apply(['import',str(source)], expected_revision)
-        before = _guard(expected_revision)
+            return _apply(['import',str(source)], expected_revision, profile)
+        before = _guard(expected_revision, profile)
         result = _run(['import',str(source),'--dry-run'])
         return {'dry_run':True, 'preview':result['stdout'], 'revision':before['revision'],
                 'backup_path':before['backup_path'], 'evidence':result,
@@ -357,7 +379,7 @@ def import_live(path: str, expected_revision: str, dry_run: bool = True) -> dict
 
 def list_live_presets(setlist: int = 0) -> dict:
     """Read preset names without selecting or changing a preset."""
-    value = _integer(setlist,'setlist',0,0)  # This adapter targets HX Stomp XL.
+    value = _integer(setlist,'setlist',0,0)
     with _serialized():
         result = _run(['presets','--setlist',value])
         return {'setlist':setlist,'presets_text':result['stdout'],'evidence':result}

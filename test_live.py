@@ -63,6 +63,9 @@ class LiveTests(unittest.TestCase):
                 Path(cmd[1]).write_text(json.dumps({'blocks':[{'position':2,'params':{'Mix':'100%'}}]}))
                 output.append('wrote '+cmd[1])
             elif cmd[0] == 'info':
+                if '0x4246' in self.devices:
+                    output.append('HX Stomp (126 presets)\ndevice id: 0x00210006\nfirmware: 3.80')
+                    continue
                 output.append('HX Stomp XL (128 presets)\ndevice id: 0x0021000b\nfirmware: 3.80')
             elif cmd[0] == 'chain':
                 output.append(self.identity+'\n 2. UK Wah846 (bypassed)\n      Mix 100%')
@@ -117,6 +120,31 @@ class LiveTests(unittest.TestCase):
         state=live.read_live()
         live.edit_live('param',state['revision'],block=2,param='Level',value='-3.5')
         self.assertEqual(self.calls[4][0][1:],['set','--','2','Level','-3.5'])
+
+    def test_stomp_snapshot_limits(self):
+        self.devices = 'HX Stomp (pid 0x4246) serial    TEST - 126 presets\n'
+        revision = live.read_live()['revision']
+        for op, kwargs in [('snapshot', {}), ('snapshot_name', {'name': 'Test'})]:
+            with self.assertRaises(ValueError):
+                live.edit_live(op, revision, number=4, **kwargs)
+        self.assertEqual(self.raw, b'raw preset bytes')
+        live.edit_live('snapshot', revision, number=3)
+
+    def test_xl_fourth_snapshot(self):
+        live.edit_live('snapshot_name', live.read_live()['revision'], number=4, name='Fourth')
+
+    def test_mismatched_identity_is_rejected(self):
+        for name, count in [('HX Stomp XL', 126), ('HX Stomp', 128)]:
+            self.devices = f'{name} (pid 0x4246) serial TEST - {count} presets\n'
+            with self.assertRaises(live.LiveError):
+                live.read_live()
+
+    def test_cross_model_restore_is_rejected(self):
+        backup = live.read_live()['backup_path']
+        self.devices = 'HX Stomp (pid 0x4246) serial TEST - 126 presets\n'
+        with self.assertRaises(ValueError):
+            live.restore_live(backup, live.read_live()['revision'])
+        self.assertEqual(self.raw, b'raw preset bytes')
 
     def test_multiple_devices_refused(self):
         self.devices += 'Helix Floor (pid 0x4248) serial other - 128 presets\n'
